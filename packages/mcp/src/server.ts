@@ -155,12 +155,27 @@ export function registerTools(mcpServer: McpServer, options: RegisterToolsOption
     register(
       'new_document',
       {
-        description: 'Create a new empty document in a new tab.',
-        inputSchema: z.object({})
+        description: `Create a new empty document in a new tab. Optionally provide a file path inside the allowed root (${resolvedRoot}) to pre-set the save location so subsequent saves go directly to disk without a dialog.`,
+        inputSchema: z.object({
+          path: z
+            .string()
+            .describe(
+              `Optional absolute path for the new file (e.g. ${resolvedRoot}${osSep}design.fig). Must be inside ${resolvedRoot}. Sets the save location without writing anything yet.`
+            )
+            .optional()
+        })
       },
-      async () => {
+      async (args: { path?: string }) => {
         try {
-          const result = await sendRpc({ command: 'new_document' })
+          let resolvedPath: string | undefined
+          if (args.path) {
+            resolvedPath = resolve(args.path)
+            const sep = resolvedRoot.endsWith('/') || resolvedRoot.endsWith('\\') ? '' : osSep
+            if (!resolvedPath.startsWith(resolvedRoot + sep) && resolvedPath !== resolvedRoot) {
+              return fail(new Error(`Path is outside the allowed root: ${resolvedRoot}`))
+            }
+          }
+          const result = await sendRpc({ command: 'new_document', args: { path: resolvedPath } })
           const res = result as { ok?: boolean; error?: string }
           if (res.ok === false) return fail(new Error(res.error))
           return ok({ created: true })

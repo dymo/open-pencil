@@ -1,4 +1,5 @@
 import { makeFigmaFromStore } from '@/automation/figma-factory'
+import { createTab, openFileInNewTab } from '@/stores/tabs'
 /**
  * Browser-side automation handler.
  *
@@ -18,7 +19,6 @@ import {
   randomHex
 } from '@open-pencil/core'
 
-import { createTab, openFileInNewTab } from '@/stores/tabs'
 import type { EditorStore } from '@/stores/editor'
 import type { RasterExportFormat } from '@open-pencil/core'
 
@@ -125,8 +125,19 @@ export function connectAutomation(getStore: () => EditorStore, authToken: string
     return { ok: true }
   }
 
-  async function handleNewDocument(_store: EditorStore): Promise<unknown> {
-    createTab()
+  async function handleNewDocument(_store: EditorStore, args: unknown): Promise<unknown> {
+    const path = (args as { path?: string }).path
+    const tab = createTab()
+    if (path) {
+      tab.store.setPlannedFilePath(path)
+      if (IS_TAURI) {
+        const { mkdir } = await import('@tauri-apps/plugin-fs')
+        const dir = path.replace(/[\\/][^\\/]+$/, '')
+        await mkdir(dir, { recursive: true })
+      }
+      await tab.store.saveFigFile()
+      tab.store.startWatchingCurrentFile()
+    }
     return { ok: true }
   }
 
