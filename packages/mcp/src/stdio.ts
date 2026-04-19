@@ -8,6 +8,7 @@ import { MCP_VERSION, registerTools } from './server.js'
 const wsPort = parseInt(process.env.WS_PORT ?? '7601', 10)
 const wsHost = process.env.HOST ?? '127.0.0.1'
 const enableEval = process.env.OPENPENCIL_MCP_EVAL === '1'
+const mcpRoot = process.env.OPENPENCIL_MCP_ROOT?.trim() || process.cwd()
 
 const wsUrl = `ws://${wsHost}:${wsPort}`
 let ws: WebSocket | null = null
@@ -93,7 +94,7 @@ function sendRpc(body: Record<string, unknown>): Promise<unknown> {
 connect()
 
 const mcpServer = new McpServer({ name: 'open-pencil', version: MCP_VERSION })
-registerTools(mcpServer, { enableEval, sendRpc })
+registerTools(mcpServer, { enableEval, mcpRoot, sendRpc })
 
 const transport = new StdioServerTransport()
 void mcpServer.connect(transport)
