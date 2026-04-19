@@ -173,10 +173,11 @@ export function registerTools(mcpServer: McpServer, options: RegisterToolsOption
     register(
       'open_file',
       {
-        description:
-          `Open a design file (.fig or .pen) from a path inside the allowed root (${resolvedRoot}). Opens in a new tab (or replaces an untouched blank tab).`,
+        description: `Open a design file (.fig or .pen) from a path inside the allowed root (${resolvedRoot}). Opens in a new tab (or replaces an untouched blank tab).`,
         inputSchema: z.object({
-          path: z.string().describe(`Absolute path to the .fig / .pen file. Must be inside ${resolvedRoot}`)
+          path: z
+            .string()
+            .describe(`Absolute path to the .fig / .pen file. Must be inside ${resolvedRoot}`)
         })
       },
       async (args: { path: string }) => {
@@ -369,7 +370,9 @@ export function startServer(options: ServerOptions = {}) {
           const timer = setTimeout(() => {
             pending.delete(id)
             if (ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ type: 'response', id, ok: false, error: 'RPC timeout (30s)' }))
+              ws.send(
+                JSON.stringify({ type: 'response', id, ok: false, error: 'RPC timeout (30s)' })
+              )
             }
           }, RPC_TIMEOUT)
           pending.set(id, {
