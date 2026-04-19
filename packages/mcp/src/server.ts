@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
@@ -254,6 +255,12 @@ export function startServer(options: ServerOptions = {}) {
         browserWs = ws
         browserToken = msg.token
         browserRegistered = true
+        // Notify any connected stdio clients that the browser is now available
+        for (const client of stdioClients) {
+          if (client.readyState === WebSocket.OPEN) {
+            client.send(JSON.stringify({ type: 'register', token: browserToken }))
+          }
+        }
         return
       }
       if (!browserRegistered || browserWs !== ws) return
@@ -281,17 +288,75 @@ export function startServer(options: ServerOptions = {}) {
     }
   }
 
+  // Non-browser WebSocket clients (stdio bridge connections)
+  const stdioClients = new Set<WebSocket>()
+
   const wss = new WebSocketServer({ port: wsPort, host: '127.0.0.1' })
 
   wss.on('connection', (ws) => {
+    // Assume stdio client until we see a register message (browser sends register on connect)
+    stdioClients.add(ws)
+
+    // If browser is already connected, tell this new stdio client immediately
+    if (browserRegistered && browserToken) {
+      ws.send(JSON.stringify({ type: 'register', token: browserToken }))
+    }
+
     ws.on('message', (raw) => {
-      handleBrowserMessage(
-        typeof raw === 'string' ? raw : Buffer.from(raw as Buffer).toString('utf-8'),
-        ws
-      )
+      const data = typeof raw === 'string' ? raw : Buffer.from(raw as Buffer).toString('utf-8')
+      try {
+        const msg = JSON.parse(data) as { type: string; id?: string; token?: string }
+        if (msg.type === 'register') {
+          // Browser identifies itself — remove from stdio set and handle normally
+          stdioClients.delete(ws)
+          handleBrowserMessage(data, ws)
+          return
+        }
+        if (msg.type === 'request' && msg.id) {
+          // Stdio client sending a tool request — relay to browser and route response back
+          if (!browserWs || !browserRegistered) {
+            ws.send(
+              JSON.stringify({
+                type: 'response',
+                id: msg.id,
+                ok: false,
+                error: 'OpenPencil app is not connected'
+              })
+            )
+            return
+          }
+          const id = msg.id
+          const timer = setTimeout(() => {
+            pending.delete(id)
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'response', id, ok: false, error: 'RPC timeout (30s)' }))
+            }
+          }, RPC_TIMEOUT)
+          pending.set(id, {
+            resolve: (value) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'response', id, ...(value as object) }))
+              }
+            },
+            reject: (err) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'response', id, ok: false, error: err.message }))
+              }
+            },
+            timer
+          })
+          browserWs.send(data)
+          return
+        }
+        // Any other message (e.g. response from browser) — handle normally
+        handleBrowserMessage(data, ws)
+      } catch (e) {
+        console.warn('Malformed WS message from client:', e)
+      }
     })
 
     ws.on('close', () => {
+      stdioClients.delete(ws)
       if (browserWs === ws) {
         browserWs = null
         browserToken = null
