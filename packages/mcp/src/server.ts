@@ -47,11 +47,12 @@ export type RpcSender = (body: Record<string, unknown>) => Promise<unknown>
 
 export interface RegisterToolsOptions {
   enableEval: boolean
+  mcpRoot: string | null
   sendRpc: RpcSender
 }
 
 export function registerTools(mcpServer: McpServer, options: RegisterToolsOptions) {
-  const { enableEval, sendRpc } = options
+  const { enableEval, mcpRoot, sendRpc } = options
   const register = mcpServer.registerTool.bind(mcpServer) as (...a: unknown[]) => void
 
   for (const def of ALL_TOOLS) {
@@ -107,6 +108,54 @@ export function registerTools(mcpServer: McpServer, options: RegisterToolsOption
     }
   )
 
+  if (mcpRoot !== null) {
+    const resolvedRoot = resolve(mcpRoot)
+
+    register(
+      'new_document',
+      {
+        description: 'Create a new empty document in a new tab.',
+        inputSchema: z.object({})
+      },
+      async () => {
+        try {
+          const result = await sendRpc({ command: 'new_document' })
+          const res = result as { ok?: boolean; error?: string }
+          if (res.ok === false) return fail(new Error(res.error))
+          return ok({ created: true })
+        } catch (e) {
+          return fail(e)
+        }
+      }
+    )
+
+    register(
+      'open_file',
+      {
+        description:
+          `Open a design file (.fig or .pen) from a path inside the allowed root (${resolvedRoot}). Opens in a new tab (or replaces an untouched blank tab).`,
+        inputSchema: z.object({
+          path: z.string().describe(`Absolute path to the .fig / .pen file. Must be inside ${resolvedRoot}`)
+        })
+      },
+      async (args: { path: string }) => {
+        try {
+          const resolvedPath = resolve(args.path)
+          const sep = resolvedRoot.endsWith('/') || resolvedRoot.endsWith('\\') ? '' : '/'
+          if (!resolvedPath.startsWith(resolvedRoot + sep) && resolvedPath !== resolvedRoot) {
+            return fail(new Error(`Path is outside the allowed root: ${resolvedRoot}`))
+          }
+          const result = await sendRpc({ command: 'open_file', args: { path: resolvedPath } })
+          const res = result as { ok?: boolean; error?: string }
+          if (res.ok === false) return fail(new Error(res.error))
+          return ok({ opened: true })
+        } catch (e) {
+          return fail(e)
+        }
+      }
+    )
+  }
+
   register(
     'get_codegen_prompt',
     {
@@ -143,6 +192,7 @@ export interface ServerOptions {
   httpPort?: number
   wsPort?: number
   enableEval?: boolean
+  mcpRoot?: string | null
   authToken?: string | null
   corsOrigin?: string | null
 }
@@ -151,6 +201,7 @@ export function startServer(options: ServerOptions = {}) {
   const httpPort = options.httpPort ?? 7600
   const wsPort = options.wsPort ?? 7601
   const enableEval = options.enableEval ?? false
+  const mcpRoot = options.mcpRoot ?? null
   const authToken = options.authToken ?? null
   const corsOrigin = options.corsOrigin ?? null
 
@@ -351,7 +402,7 @@ export function startServer(options: ServerOptions = {}) {
 
   function createMCPSession(id: string): MCPTransport {
     const mcpServer = new McpServer({ name: 'open-pencil', version: MCP_VERSION })
-    registerTools(mcpServer, { enableEval, sendRpc: sendToBrowser })
+    registerTools(mcpServer, { enableEval, mcpRoot, sendRpc: sendToBrowser })
 
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: () => id
